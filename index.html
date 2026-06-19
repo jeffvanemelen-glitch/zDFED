@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BIP39 Automated Scanner</title>
+    <style>
+        * { box-sizing: border-box; }
+        body { 
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; 
+            background: #0f172a; 
+            color: #f8fafc; 
+            padding: 40px 20px;
+            margin: 0;
+        }
+        .container { 
+            max-width: 800px; 
+            margin: 0 auto; 
+            background: #1e293b; 
+            padding: 30px; 
+            border-radius: 12px; 
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1); 
+        }
+        h2 { text-align: center; color: #38bdf8; margin-top: 0; }
+        p { color: #94a3b8; font-size: 14px; text-align: center; }
+        .controls {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 20px;
+        }
+        select, button { 
+            padding: 12px; 
+            font-size: 16px; 
+            font-weight: bold;
+            border-radius: 6px;
+            border: none;
+        }
+        select {
+            background: #0f172a;
+            color: white;
+            border: 1px solid #334155;
+            flex: 1;
+        }
+        button { 
+            flex: 2;
+            cursor: pointer; 
+            transition: background 0.2s;
+        }
+        .btn-start { background: #22c55e; color: white; }
+        .btn-start:hover { background: #16a34a; }
+        .btn-stop { background: #ef4444; color: white; }
+        .btn-stop:hover { background: #dc2626; }
+        
+        #status-panel {
+            background: #0f172a;
+            padding: 15px;
+            border-radius: 6px;
+            margin-bottom: 20px;
+            border: 1px solid #334155;
+            text-align: center;
+            font-size: 18px;
+        }
+        
+        .log-container {
+            background: #0f172a;
+            padding: 15px;
+            border-radius: 6px;
+            max-height: 300px;
+            overflow-y: auto;
+            font-family: monospace;
+            font-size: 12px;
+            border: 1px solid #334155;
+        }
+        .log-entry {
+            padding: 4px 0;
+            border-bottom: 1px solid #1e293b;
+            word-break: break-all;
+        }
+        .found {
+            background: #15803d !important;
+            color: #bbf7d0 !important;
+            font-weight: bold;
+            padding: 10px;
+            border-radius: 4px;
+            margin: 5px 0;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2>BIP39 Automated Scanner</h2>
+    <p>Genereert automatisch willekeurige combinaties, berekent de Private Key en controleert live het saldo op het Ethereum netwerk.</p>
+    
+    <div class="controls">
+        <select id="wordCount">
+            <option value="12">12 Woorden (Standaard)</option>
+            <option value="24">24 Woorden</option>
+        </select>
+        <button id="actionBtn" class="btn-start" onclick="toggleScanner()">Start Automatische Scan</button>
+    </div>
+
+    <div id="status-panel">
+        Gescande wallets: <span id="counter">0</span> | Status: <span id="scanStatus" style="color: #ef4444;">Gestopt</span>
+    </div>
+
+    <div class="log-container" id="logBox">
+        <div style="color: #64748b;">Klik op Start om het automatische proces te beginnen...</div>
+    </div>
+</div>
+
+<!-- Ethers.js inladen via CDN -->
+<script src="https://ethers.io" type="text/javascript"></script>
+
+<script>
+    let scanning = false;
+    let scanCount = 0;
+    let provider;
+    let wordList = [];
+
+    // Haal de officiële BIP39 woordenlijst op zodra de pagina laadt
+    async function loadWordList() {
+        try {
+            const response = await fetch('https://githubusercontent.com');
+            const text = await response.text();
+            wordList = text.split('\n').map(w => w.trim()).filter(w => w.length > 0);
+            document.getElementById('scanStatus').innerText = "Gereed";
+            document.getElementById('scanStatus').style.color = "#38bdf8";
+        } catch (e) {
+            document.getElementById('logBox').innerHTML = "<span style='color:red;'>Fout bij laden van BIP39 woordenlijst van GitHub.</span>";
+        }
+    }
+    loadWordList();
+
+    // Start of stop de automatische loop
+    function toggleScanner() {
+        const btn = document.getElementById('actionBtn');
+        if (!scanning) {
+            if (wordList.length === 0) {
+                alert("Woordenlijst is nog aan het laden. Wacht een seconde.");
+                return;
+            }
+            scanning = true;
+            btn.innerText = "Stop Automatische Scan";
+            btn.className = "btn-stop";
+            document.getElementById('scanStatus').innerText = "Scannen...";
+            document.getElementById('scanStatus').style.color = "#22c55e";
+            
+            // Initialiseer de blockchain provider via een openbare node
+            provider = new ethers.providers.JsonRpcProvider("https://ankr.com");
+            
+            scanLoop();
+        } else {
+            scanning = false;
+            btn.innerText = "Start Automatische Scan";
+            btn.className = "btn-start";
+            document.getElementById('scanStatus').innerText = "Gestopt";
+            document.getElementById('scanStatus').style.color = "#ef4444";
+        }
+    }
+
+    // De oneindige loop die blijft draaien zolang 'scanning' true is
+    async function scanLoop() {
+        if (!scanning) return;
+
+        const size = parseInt(document.getElementById('wordCount').value);
+        let randomWords = [];
+        
+        // Kies willekeurige woorden uit de 2048 BIP39 woorden
+        for (let i = 0; i < size; i++) {
+            const randomIndex = Math.floor(Math.random() * wordList.length);
+            randomWords.push(wordList[randomIndex]);
+        }
+        
+        const phrase = randomWords.join(' ');
+        const logBox = document.getElementById('logBox');
+
+        try {
+            // Genereer wallet op basis van de willekeurige woorden
+            const wallet = ethers.Wallet.fromMnemonic(phrase);
+            
+            // Controleer saldo op de blockchain
+            const balance = await provider.getBalance(wallet.address);
+            const ethBalance = ethers.utils.formatEther(balance);
+            
+            scanCount++;
+            document.getElementById('counter').innerText = scanCount;
+
+            // Maak een log-regel aan
+            const entry = document.createElement('div');
+            entry.className = 'log-entry';
+            
+            // Als er saldo op staat, markeer dit dan heel duidelijk!
+            if (parseFloat(ethBalance) > 0) {
+                entry.className = 'log-entry found';
+                entry.innerHTML = `<strong>[HIT!]</strong><br>Words: ${phrase}<br>Address: ${wallet.address}<br>Key: ${wallet.privateKey}<br>Balance: ${ethBalance} ETH`;
+                scanning = false; // Stop de scan bij een hit zodat je de gegevens niet kwijtraakt
+                toggleScanner();
+            } else {
+                entry.innerHTML = `[#${scanCount}] Adres: ${wallet.address} | Balans: ${ethBalance} ETH`;
+            }
+
+            // Voeg toe aan het scherm en scroll automatisch naar beneden
+            logBox.appendChild(entry);
+            logBox.scrollTop = logBox.scrollHeight;
+
+        } catch (err) {
+            // Soms genereert de willekeurige selectie een ongeldige checksum (BIP39 vereist een geldige checksum).
+            // Deze slaan we snel over om de snelheid erin te houden.
+        }
+
+        // Korte pauze van 100 milliseconden om te voorkomen dat de browser vastloopt of de API je blokkeert
+        setTimeout(scanLoop, 100);
+    }
+</script>
+
+</body>
+</html>
